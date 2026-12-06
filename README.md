@@ -31,7 +31,7 @@ clicks to the icon that registered them. No elevation.
 |---|---|
 | **What** | The Windows 11 tray overflow, as a named and filterable list instead of a grid of 16x16 glyphs. |
 | **Who** | Written for one very full tray, with an AI assistant doing the typing — which is what the badge at the bottom is about. |
-| **When** | Version `0.5.4`. The build stamp is baked in at compile time and shown in the panel's footer, in the settings dialog, and to `trailist-probe theme`. |
+| **When** | Version `0.5.5`. The build stamp is baked in at compile time and shown in the panel's footer, in the settings dialog, and to `trailist-probe theme`. |
 | **How** | A small DLL inside Explorer records each `Shell_NotifyIcon` registration and forwards hover and clicks to that window. A React panel draws the list. If the DLL cannot attach, the previous UI Automation path remains and the panel says so. Settings live in `config/settings.json` next to the exe. |
 
 The settings dialog, including where the badge and the version live:
@@ -57,7 +57,8 @@ just are not shown anywhere at once. That is the whole problem this solves.
 - Right-click a row for the icon's own context menu. The list stays open until
   you click away, so a second right-click does not mean opening the panel again.
   A version-0 icon gets the button-down as well as the button-up, which is what
-  Discord and ZCode open their menu from
+  Discord and ZCode open their menu from. An icon that set version 4 but still
+  only handles the classic mouse messages (MuMu Player) gets both forms
 - The Windows Security row opens Windows Security. That icon never resends its
   callback, so there is no message to forward
 - A double-click is forwarded as a double-click. The single click waits out the
@@ -217,6 +218,9 @@ On this machine the registration arrives as a 32-bit `NOTIFYICONDATA` inside
 message, so a right-click is `WM_RBUTTONDOWN` and then `WM_RBUTTONUP`. Version 4, only after
 `NIM_SETVERSION`, packs the point into `wParam` and the event into the low half
 of `lParam`. Sending the version-4 form to a version-0 window does nothing.
+Some apps set version 4 and still only handle the classic mouse messages
+(MuMu Player); those get both forms, and a well-behaved version-4 window
+ignores the classic ones.
 
 The name is the live tooltip. When that string is empty, the row uses
 `InitialTooltip` from `HKCU\Control Panel\NotifyIconSettings`, and when that is

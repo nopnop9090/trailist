@@ -73,6 +73,9 @@ struct Reply {
     /// This host posts `WM_LBUTTONDBLCLK` for `"double"`. Older builds treat
     /// every non-right button as a single left click.
     posts_double: bool,
+    /// This host also posts classic mouse messages after a version-4 event, for
+    /// apps that set version 4 and then ignore those events (MuMu Player).
+    supplements_v4_classic: bool,
     icons: Vec<IconRecord>,
 }
 
@@ -171,6 +174,7 @@ fn reply(ok: bool, full: bool, take_open: bool) -> Reply {
         flyout_visible: tray::flyout_visible(),
         unknown_is_classic: true,
         posts_double: true,
+        supplements_v4_classic: true,
         icons,
     }
 }

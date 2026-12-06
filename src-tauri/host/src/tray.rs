@@ -559,10 +559,15 @@ pub fn deliver(record: &IconRecord, kind: &str, anchor: Anchor) {
     let point = anchor_point(anchor);
     let version = callback_version(record);
     hold_gesture(&record.key, anchor);
+    let hwnd = HWND(record.hwnd as *mut _);
     // The double-click alone. A button-up or `NIN_SELECT` beside it is the
     // single-click action (Steam opens its menu from that).
     if kind == "double" {
         notify(record, events::WM_LBUTTONDBLCLK, point);
+        // MuMu Player sets version 4 but still reads a classic double-click.
+        if version >= parse::VERSION_4 {
+            post_classic(hwnd, record, events::WM_LBUTTONDBLCLK, point);
+        }
         return;
     }
     if version >= parse::VERSION_4 {
@@ -574,6 +579,21 @@ pub fn deliver(record: &IconRecord, kind: &str, anchor: Anchor) {
             _ => return,
         };
         notify(record, event, point);
+        // Some apps call `NIM_SETVERSION` with version 4 and then ignore the
+        // version-4 events (MuMu Player's Static tray window only opens its
+        // menu on classic `WM_RBUTTONUP`). Stock Qt handles the version-4
+        // form and drops these mouse messages on the floor, so both get sent.
+        match kind {
+            "left" => {
+                post_classic(hwnd, record, events::WM_LBUTTONDOWN, point);
+                post_classic(hwnd, record, events::WM_LBUTTONUP, point);
+            }
+            "right" => {
+                post_classic(hwnd, record, events::WM_RBUTTONDOWN, point);
+                post_classic(hwnd, record, events::WM_RBUTTONUP, point);
+            }
+            _ => {}
+        }
     } else {
         match kind {
             "enter" => notify(record, events::WM_MOUSEMOVE, point),

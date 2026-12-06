@@ -361,20 +361,36 @@ fn handle_request(
                                 if session.activate(&key, "double", anchor) {
                                     *gesture_until = Instant::now() + Duration::from_secs(3);
                                 }
+                                // Old hosts only sent the version-4 form.
+                                if let Some(icon) = icon.as_ref() {
+                                    if icon.version_known
+                                        && icon.version >= 4
+                                        && !session.supplements_v4_classic
+                                    {
+                                        icon.post_classic_double();
+                                    }
+                                }
                             } else if let Some(icon) = icon.as_ref() {
                                 icon.post_double();
                             }
                         } else {
                             let supplement = icon.as_ref().is_some_and(|icon| {
-                                !session.unknown_is_classic && !icon.version_known
+                                // Old hosts guessed version 4 for unset icons.
+                                (!session.unknown_is_classic && !icon.version_known)
+                                    // MuMu Player sets version 4 then ignores those
+                                    // events. A new host already posts the classic
+                                    // form; an old one leaves that to us.
+                                    || (icon.version_known
+                                        && icon.version >= 4
+                                        && !session.supplements_v4_classic)
                             });
                             let button = if right { "right" } else { "left" };
                             if session.activate(&key, button, anchor) {
                                 *gesture_until = Instant::now() + Duration::from_secs(3);
                             }
                             // After the gesture is held, so GetRect during the
-                            // handler names this row. The host's own message is the
-                            // version-4 one these windows ignore.
+                            // handler names this row. Stock version-4 windows
+                            // ignore the classic form; MuMu only handles it.
                             if supplement {
                                 if let Some(icon) = icon.as_ref() {
                                     icon.post_legacy(right);

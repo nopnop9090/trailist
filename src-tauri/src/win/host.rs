@@ -131,11 +131,21 @@ impl HostIcon {
                     windows::Win32::Foundation::LPARAM(lparam as isize),
                 )
             };
+            // MuMu sets version 4 but still reads a classic double-click.
+            self.post_classic_double();
+            return;
+        }
+        self.post_classic_double();
+    }
+
+    /// Classic `WM_LBUTTONDBLCLK`, for icons that ignore the version-4 form.
+    pub fn post_classic_double(&self) {
+        if self.callback == 0 || !self.window_alive() {
             return;
         }
         let _ = unsafe {
-            messaging(
-                window,
+            windows::Win32::UI::WindowsAndMessaging::SendNotifyMessageW(
+                hwnd_from(self.hwnd),
                 self.callback,
                 windows::Win32::Foundation::WPARAM(self.id as usize),
                 windows::Win32::Foundation::LPARAM(0x0203),
@@ -297,6 +307,10 @@ struct Reply {
     /// Absent on a build that turns that button into another single click.
     #[serde(default)]
     posts_double: bool,
+    /// Set by a host that also posts classic mouse messages after a version-4
+    /// event. Absent on older hosts; the app then posts them itself.
+    #[serde(default)]
+    supplements_v4_classic: bool,
     icons: Vec<HostIcon>,
 }
 
@@ -318,6 +332,8 @@ pub struct Session {
     pub unknown_is_classic: bool,
     /// The host understands a double-click and posts `WM_LBUTTONDBLCLK` itself.
     pub posts_double: bool,
+    /// The host already posts classic mouse messages for version-4 icons.
+    pub supplements_v4_classic: bool,
     pub icons: Vec<HostIcon>,
 }
 
@@ -423,6 +439,7 @@ impl Session {
         let reply: Reply = serde_json::from_slice(&buffer[..read as usize]).ok()?;
         self.unknown_is_classic = reply.unknown_is_classic;
         self.posts_double = reply.posts_double;
+        self.supplements_v4_classic = reply.supplements_v4_classic;
         Some(reply)
     }
 }
@@ -621,6 +638,7 @@ fn connect(pid: u32) -> Option<Session> {
         revision: 0,
         unknown_is_classic: false,
         posts_double: false,
+        supplements_v4_classic: false,
         icons: Vec::new(),
     })
 }

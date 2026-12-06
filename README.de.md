@@ -33,7 +33,7 @@ der Rechte.
 |---|---|
 | **Was** | Der Windows-11-Tray-Überlauf als benannte und filterbare Liste statt als Raster aus 16×16-Piktogrammen. |
 | **Wer** | Geschrieben für einen sehr vollen Tray, mit einem KI-Assistenten als Tippkraft — darum geht es beim Badge unten. |
-| **Wann** | Version `0.5.4`. Der Build-Stempel wird beim Kompilieren eingebacken und im Footer des Panels, im Einstellungsdialog und für `trailist-probe theme` angezeigt. |
+| **Wann** | Version `0.5.5`. Der Build-Stempel wird beim Kompilieren eingebacken und im Footer des Panels, im Einstellungsdialog und für `trailist-probe theme` angezeigt. |
 | **Wie** | Eine kleine DLL in Explorer merkt sich jede `Shell_NotifyIcon`-Registrierung und leitet Hover und Klicks an dieses Fenster weiter. Ein React-Panel zeichnet die Liste. Hängt sich die DLL nicht ein, bleibt der bisherige UI-Automation-Weg, und das Panel sagt das. Die Einstellungen liegen in `config/settings.json` neben der Exe. |
 
 Der Einstellungsdialog, samt Badge und Version:
@@ -59,7 +59,9 @@ die Tooltips — sie stehen nur nirgends auf einmal. Genau das löst dieses Prog
 - Rechtsklick auf eine Zeile öffnet das Kontextmenü des Symbols. Die Liste bleibt
   offen, bis daneben geklickt wird, ein zweiter Rechtsklick heißt also nicht, das
   Panel erneut zu öffnen. Ein Version-0-Symbol bekommt den Tastendruck und das
-  Loslassen; Discord und ZCode öffnen ihr Menü über den Tastendruck
+  Loslassen; Discord und ZCode öffnen ihr Menü über den Tastendruck. Ein Symbol,
+  das Version 4 gesetzt hat und trotzdem nur die klassischen Mausnachrichten
+  liest (MuMu Player), bekommt beide Formen
 - Die Zeile Windows-Sicherheit öffnet die Windows-Sicherheit. Dieses Symbol
   schickt seinen Callback nicht erneut, es gibt also keine Nachricht zum Weiterreichen
 - Ein Doppelklick wird als Doppelklick weitergereicht. Der Einfachklick wartet die
@@ -224,7 +226,9 @@ Auf diesem Rechner kommt die Registrierung als 32-Bit-`NOTIFYICONDATA` in
 `WM_RBUTTONUP`. Version 4, erst
 nach `NIM_SETVERSION`, packt den Punkt in `wParam` und das Ereignis in die
 untere Hälfte von `lParam`. Die Version-4-Form an ein Version-0-Fenster schickt
-nichts aus.
+nichts aus. Manche Apps setzen Version 4 und reagieren trotzdem nur auf die
+klassischen Mausnachrichten (MuMu Player); die bekommen beide Formen, und ein
+korrektes Version-4-Fenster ignoriert die klassischen.
 
 Der Name ist der laufende Tooltip. Ist der leer, nimmt die Zeile
 `InitialTooltip` aus `HKCU\Control Panel\NotifyIconSettings`, und ist der auch
