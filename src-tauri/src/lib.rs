@@ -1,6 +1,7 @@
 //! TrayList: the hidden Windows tray icons as a scrollable list with names,
 //! instead of an icon grid where every entry has to be recognised by sight.
 
+pub mod clicks;
 pub mod commands;
 pub mod i18n;
 pub mod log;
@@ -38,6 +39,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::activate,
+            commands::click_offers,
+            commands::test_click,
+            commands::set_configuring,
             commands::hover,
             commands::double_click_time,
             commands::hover_time,
@@ -89,6 +93,8 @@ pub fn run() {
                     let app = window.app_handle();
                     if app.state::<AppState>().shared.menu_hold() {
                         trace!("overlay: blur ignored, a row menu is using the foreground");
+                    } else if app.state::<AppState>().shared.configuring() {
+                        trace!("overlay: blur ignored, a click is being tested");
                     } else if !overlay::is_dismissable() {
                         trace!("overlay: blur ignored, still settling");
                     } else if island::is_shell_surface(focus::foreground()) {

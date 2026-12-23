@@ -31,6 +31,10 @@ export interface TrayItem {
   registryKey?: string;
   /** Whether the icon currently lives in the visible part of the tray. */
   promoted: boolean;
+  /** The live registration, which a test click names. New after every restart. */
+  hostKey?: string;
+  /** What a click rule is stored under. Stays the same when the program restarts. */
+  ruleKey?: string;
 }
 
 /**
@@ -99,6 +103,43 @@ export interface Prefs {
    * `false` leaves it to the button in the settings.
    */
   updateCheck: boolean | null;
+  /** Programs whose clicks are not sent the automatic way, by `ruleKey`. */
+  clicks: Record<string, ClickRule>;
+}
+
+/** What the user did to the row. */
+export type Gesture = "left" | "right" | "double";
+
+/** How a click is put to the program. `clicks.rs` says what each one sends. */
+export type ClickMethod =
+  | "auto"
+  | "classic"
+  | "classicDown"
+  | "classicUp"
+  | "version3"
+  | "version4"
+  | "version4Full"
+  | "both";
+
+export type ClickRule = Record<Gesture, ClickMethod>;
+
+/** One message a method sends. `packed` is the version-4 form. */
+export interface ClickMessage {
+  name: string;
+  packed: boolean;
+}
+
+export interface ClickOffer {
+  method: ClickMethod;
+  messages: ClickMessage[];
+}
+
+export interface ClickInfo {
+  /** The version the program registered, `null` when it never did. */
+  version: number | null;
+  /** False while the program's callback is unknown, so nothing can be sent. */
+  reachable: boolean;
+  offers: Record<Gesture, ClickOffer[]>;
 }
 
 export type MouseButton = "left" | "right" | "double";
@@ -110,6 +151,13 @@ export const api = {
   /** Pointer entered or left a row. The panel stays open. */
   hover: (index: number, enter: boolean, row: RowBox) =>
     invoke<void>("hover", { index, enter, row }),
+  /** The methods for one icon, with the messages each would send. */
+  clickOffers: (hostKey: string) => invoke<ClickInfo>("click_offers", { hostKey }),
+  /** Sends one click by `method` without storing it. Fails when Windows refused it. */
+  testClick: (hostKey: string, gesture: Gesture, method: ClickMethod, row: RowBox) =>
+    invoke<void>("test_click", { hostKey, gesture, method, row }),
+  /** Keeps the panel up while the click dialog is open. */
+  setConfiguring: (active: boolean) => invoke<void>("set_configuring", { active }),
   /** How long the shell waits before a hover counts, in milliseconds. */
   hoverTime: () => invoke<number>("hover_time"),
   /** How long two clicks still count as a double-click, in milliseconds. */

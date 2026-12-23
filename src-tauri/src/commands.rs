@@ -3,9 +3,13 @@
 //! Nothing here touches the shell directly: clicks and the chevron are handed to
 //! the watcher thread, which is the only thread with UI Automation.
 
-use serde::Deserialize;
-use tauri::{AppHandle, State};
+use std::sync::mpsc::channel;
+use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+use crate::clicks::{self, Gesture, Method};
 use crate::overlay;
 use crate::state::{AppState, Request};
 use crate::types::{About, Fault, Prefs, TrayList};
@@ -63,6 +67,70 @@ pub fn activate(
         return Err(Fault::new("worker_down"));
     }
     Ok(())
+}
+
+/// What the click dialog needs to know about one icon.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickInfo {
+    /// What the program set with `NIM_SETVERSION`, or nothing when it never did.
+    version: Option<u32>,
+    /// Whether a message can reach it at all: its callback has been seen.
+    reachable: bool,
+    offers: clicks::Offers,
+}
+
+/// The methods for one icon, each with the messages it would send.
+#[tauri::command]
+pub fn click_offers(state: State<'_, AppState>, host_key: String) -> Result<ClickInfo, Fault> {
+    let icon = state
+        .shared
+        .host_icon(&host_key)
+        .ok_or_else(|| Fault::new("item_gone"))?;
+    Ok(ClickInfo {
+        version: icon.version_known.then_some(icon.version),
+        reachable: icon.callback != 0,
+        offers: clicks::offers(icon.callback_version()),
+    })
+}
+
+/// How long a test may take. The watcher answers within a tick or two, unless it
+/// is busy reattaching to a restarted Explorer.
+const TEST_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Sends one click by `method`, whatever the settings say, and reports whether
+/// Windows accepted it. What the program made of it only the user can see.
+///
+/// Off the main thread, because it waits for the watcher and the watcher may be
+/// waiting for the main thread.
+#[tauri::command(async)]
+pub fn test_click(
+    app: AppHandle,
+    host_key: String,
+    gesture: Gesture,
+    method: Method,
+    row: RowBox,
+) -> Result<(), Fault> {
+    let (answer, result) = channel();
+    let sent = app.state::<AppState>().shared.send(Request::TestClick {
+        host_key,
+        gesture,
+        method,
+        anchor: row_on_screen(&app, row),
+        answer,
+    });
+    if !sent {
+        return Err(Fault::new("worker_down"));
+    }
+    result
+        .recv_timeout(TEST_TIMEOUT)
+        .unwrap_or_else(|_| Err(Fault::new("worker_down")))
+}
+
+/// Keeps the panel up while the click dialog is open.
+#[tauri::command]
+pub fn set_configuring(state: State<'_, AppState>, active: bool) {
+    state.shared.set_configuring(active && state.shared.visible());
 }
 
 /// Tells the owning app the pointer entered or left this row.

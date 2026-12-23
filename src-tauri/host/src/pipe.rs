@@ -36,7 +36,24 @@ enum Request {
         button: String,
         anchor: WireRect,
     },
+    /// Posts exactly these messages, in this order. The panel decides what a
+    /// click means for a program it has a rule for, so a new method does not
+    /// need a new DLL.
+    Post {
+        key: String,
+        steps: Vec<Step>,
+        anchor: WireRect,
+    },
     Own { active: bool },
+}
+
+/// One message of a `Post`.
+#[derive(Debug, Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub event: u32,
+    /// The version-4 form rather than the classic one.
+    pub packed: bool,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy)]
@@ -76,6 +93,8 @@ struct Reply {
     /// This host also posts classic mouse messages after a version-4 event, for
     /// apps that set version 4 and then ignore those events (MuMu Player).
     supplements_v4_classic: bool,
+    /// This host understands `post`. An older one drops the connection over it.
+    posts_steps: bool,
     icons: Vec<IconRecord>,
 }
 
@@ -151,8 +170,17 @@ fn handle(request: Request) -> Reply {
             }
             reply(true, false, false)
         }
+        Request::Post { key, steps, anchor } => {
+            let posted = steps.len() <= MAX_STEPS
+                && state::get(&key)
+                    .is_some_and(|record| tray::post_steps(&record, &steps, anchor.into()));
+            reply(posted, false, false)
+        }
     }
 }
+
+/// More than any method sends. The pipe is not a way to flood a window.
+const MAX_STEPS: usize = 8;
 
 fn reply(ok: bool, full: bool, take_open: bool) -> Reply {
     let (bound, revision, icons) = if full {
@@ -175,6 +203,7 @@ fn reply(ok: bool, full: bool, take_open: bool) -> Reply {
         unknown_is_classic: true,
         posts_double: true,
         supplements_v4_classic: true,
+        posts_steps: true,
         icons,
     }
 }

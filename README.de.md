@@ -62,6 +62,11 @@ die Tooltips — sie stehen nur nirgends auf einmal. Genau das löst dieses Prog
   Loslassen; Discord und ZCode öffnen ihr Menü über den Tastendruck. Ein Symbol,
   das Version 4 gesetzt hat und trotzdem nur die klassischen Mausnachrichten
   liest (MuMu Player), bekommt beide Formen
+- Reagiert ein Programm trotzdem falsch, öffnet der Mauszeiger-Knopf in seiner Zeile
+  einen Dialog mit den Arten, einen Links-, Rechts- oder Doppelklick zu senden.
+  **Testen** sendet eine davon, ohne sie zu speichern, und der Dialog bleibt offen.
+  Eine Auswahl gilt ab dann für dieses Programm. Alle anderen Symbole behalten die
+  automatische Wahl
 - Die Zeile Windows-Sicherheit öffnet die Windows-Sicherheit. Dieses Symbol
   schickt seinen Callback nicht erneut, es gibt also keine Nachricht zum Weiterreichen
 - Ein Doppelklick wird als Doppelklick weitergereicht. Der Einfachklick wartet die
@@ -193,6 +198,7 @@ kann den Ordner öffnen. Beenden liegt in diesem Dialog.
 | `hotkey` | `Alt+Shift+T` | Globaler Hotkey. `null` schaltet ihn ab. |
 | `pinnedFirst` | false | Symbole, die im Tray sichtbar sind, zuerst einsortieren. |
 | `lang` | `system` | `de`, `en` oder `system` für die Sprache der Windows-Oberfläche. Alles andere zählt als `system`. |
+| `clicks` | `{}` | Programme, deren Klicks nicht automatisch gesendet werden; der Klick-Dialog schreibt sie. Jeder Eintrag hat `left`, `right` und `double` mit `auto`, `classic`, `classicDown`, `classicUp`, `version3`, `version4`, `version4Full` oder `both`. Der Name ist der Programmpfad in Kleinbuchstaben. Versionsnummern in Ordnernamen stehen als `*`, damit ein Update den Eintrag nicht verliert, und die GUID des Symbols folgt nach einem `\|`, wenn es eine hat. |
 
 Der Autostart steht nicht in dieser Datei: er ist ein echter Eintrag unter
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, also dort, wo Windows
@@ -230,6 +236,11 @@ nichts aus. Manche Apps setzen Version 4 und reagieren trotzdem nur auf die
 klassischen Mausnachrichten (MuMu Player); die bekommen beide Formen, und ein
 korrektes Version-4-Fenster ignoriert die klassischen.
 
+Eine Klick-Regel ersetzt diese Wahl für ein Programm. Das Panel gibt der DLL dann
+die genaue Liste der Nachrichten vor (`post`), eine neue Methode braucht also keine
+neue DLL. Eine noch geladene DLL einer älteren Version kennt `post` nicht; bis zum
+Neustart von Explorer sendet das Panel die Nachrichten selbst.
+
 Der Name ist der laufende Tooltip. Ist der leer, nimmt die Zeile
 `InitialTooltip` aus `HKCU\Control Panel\NotifyIconSettings`, und ist der auch
 leer, die Dateibeschreibung der ausführbaren Datei. Eine Registrierung, deren
@@ -259,6 +270,8 @@ Windows-10-Weg über `ToolbarWindow32` ist nicht umgesetzt.
   Raster kann aufblitzen, und Hover kommt nicht an.
 - **Eine Zeile, deren laufendes Piktogramm noch fehlt,** nutzt weiter den
   PNG-Schnappschuss unter `HKCU\Control Panel\NotifyIconSettings`.
+- **Ein Test zeigt nur, dass Windows die Nachrichten angenommen hat.** Ob das
+  richtige Menü aufging, beurteilst du. Hover hat keine Einstellung.
 - **Der Tooltip ist der Name.** Was darin steht, entscheiden die Anwendungen, also
   lesen sich ein paar Zeilen wie ein Status statt wie ein Name. Ein leerer Tooltip
   fällt auf `InitialTooltip` zurück, danach auf die Beschreibung der ausführbaren
@@ -288,6 +301,7 @@ src/lib/i18n.ts          die deutschen und englischen Texte des Panels
 src-tauri/src/
   watcher.rs             die Zustandsmaschine: Host-Liste, oder der Flyout-Ausweich
   overlay.rs             Geometrie und Platzierung des Panels
+  clicks.rs              welche Nachrichten ein Klick wird, und die Regeln
   commands.rs            die IPC-Oberfläche
   settings.rs            config/settings.json
   types.rs               was über die Brücke geht, und wie aus einem Tooltip eine Zeile wird
@@ -326,7 +340,9 @@ Das App-Crate prüft das Stück mit echtem Raten: aus den Tooltips, die der Tray
 dieses Rechners tatsächlich produziert, einen Namen und einen Zustand zu machen.
 Jeder Fall darin kommt von einem echten Tray, auch die unangenehmen — der Name auf
 einer Zeile wiederholt, über zwei Zeilen wiederholt, ein Name, der nur ein Wort
-teilt, und ein Tooltip, der nichts als der zweimalige Name ist. Weitere Tests
+teilt, und ein Tooltip, der nichts als der zweimalige Name ist. Die Klickmethoden
+werden als Nachrichtenfolgen geprüft; die automatische muss dem entsprechen, was der
+Host von sich aus sendet. Weitere Tests
 prüfen die Sprachauswahl (eine Einstellung gilt vor der Systemsprache) und dass
 eine weiße Glyphe für eine helle
 Shell umgefärbt wird.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownUp,
+  MousePointerClick,
   Pin,
   PinOff,
   Search,
@@ -9,7 +10,19 @@ import {
   X,
 } from "lucide-react";
 
-import { api, events, type About, type Prefs, type RowBox, type TrayItem, type TrayList } from "@/lib/ipc";
+import {
+  api,
+  events,
+  type About,
+  type ClickInfo,
+  type ClickMethod,
+  type ClickRule,
+  type Gesture,
+  type Prefs,
+  type RowBox,
+  type TrayItem,
+  type TrayList,
+} from "@/lib/ipc";
 import {
   faultText,
   LANG_CHOICES,
@@ -48,6 +61,8 @@ function shellLabel(build: string, t: Translate): string {
 const ROW_HEIGHT = 38;
 const CHROME = 104;
 
+const GESTURES: Gesture[] = ["left", "right", "double"];
+
 /** An IPC failure in the shape both ends agreed on.
  *
  * Commands answer with a code and, when there is one, what Windows said about it.
@@ -68,6 +83,9 @@ export default function App() {
   const [about, setAbout] = useState<About | null>(null);
   const [dark, setDark] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The program whose click dialog is open, as it was when it opened. The row is
+  // looked up again on every render, because its position can change meanwhile.
+  const [clicksFor, setClicksFor] = useState<TrayItem | null>(null);
   const [dirty, setDirty] = useState(false);
   // The shell's own answer, until it arrives: English is the fallback language, so
   // it is also the fallback before anything is known.
@@ -111,6 +129,7 @@ export default function App() {
       setCursor(0);
       setBusy(null);
       setSettingsOpen(false);
+      setClicksFor(null);
       requestAnimationFrame(() => searchRef.current?.focus());
     });
     return () => {
@@ -302,6 +321,19 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [prefs, dirty, t]);
 
+  const setRule = useCallback((key: string, rule: ClickRule) => {
+    setPrefs((current) => {
+      if (!current) {
+        return current;
+      }
+      // Automatic is the absence of a rule, so the file only lists exceptions.
+      const { [key]: _, ...others } = current.clicks;
+      const automatic = GESTURES.every((name) => rule[name] === "auto");
+      return { ...current, clicks: automatic ? others : { ...others, [key]: rule } };
+    });
+    setDirty(true);
+  }, []);
+
   const toggleSort = useCallback(() => {
     editPrefs({ sort: prefs?.sort === "name" ? "tray" : "name" });
   }, [prefs, editPrefs]);
@@ -314,6 +346,13 @@ export default function App() {
         if (event.key === "Escape") {
           event.preventDefault();
           setSettingsOpen(false);
+        }
+        return;
+      }
+      if (clicksFor) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setClicksFor(null);
         }
         return;
       }
@@ -355,11 +394,17 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, cursor, activate, clearPendingClick, togglePin, settingsOpen]);
+  }, [visible, cursor, activate, clearPendingClick, togglePin, settingsOpen, clicksFor]);
 
   const showFallback = !list.direct && list.items.length > 0;
 
   const total = list.items.length;
+
+  // The same registration, or the same program after a restart.
+  const clicksLive = clicksFor
+    ? (list.items.find((item) => item.hostKey === clicksFor.hostKey) ??
+      list.items.find((item) => item.ruleKey === clicksFor.ruleKey))
+    : undefined;
 
   return (
     <div className="tl-frame">
@@ -461,6 +506,16 @@ export default function App() {
                 }
               }}
               onTogglePin={() => void togglePin(item)}
+              custom={Boolean(item.ruleKey && prefs?.clicks[item.ruleKey])}
+              onClicks={
+                item.ruleKey && prefs
+                  ? () => {
+                      clearPendingClick();
+                      searchRef.current?.blur();
+                      setClicksFor(item);
+                    }
+                  : undefined
+              }
             />
           ))}
 
@@ -515,6 +570,18 @@ export default function App() {
             onClose={() => setSettingsOpen(false)}
           />
         ) : null}
+
+        {clicksFor?.ruleKey && prefs ? (
+          <ClickPanel
+            key={clicksFor.ruleKey}
+            item={clicksLive ?? clicksFor}
+            gone={!clicksLive}
+            rule={prefs.clicks[clicksFor.ruleKey] ?? AUTO_RULE}
+            t={t}
+            onChange={(rule) => setRule(clicksFor.ruleKey!, rule)}
+            onClose={() => setClicksFor(null)}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -530,6 +597,8 @@ function Row({
   onLeave,
   onActivate,
   onTogglePin,
+  custom,
+  onClicks,
 }: {
   item: TrayItem;
   position: number;
@@ -540,6 +609,10 @@ function Row({
   onLeave: (element: HTMLElement) => void;
   onActivate: (button: "left" | "right", element: HTMLElement) => void;
   onTogglePin: () => void;
+  /** This program has a click rule. */
+  custom: boolean;
+  /** Opens the click dialog. Absent when there is nothing to store a rule under. */
+  onClicks?: () => void;
 }) {
   return (
     <div
@@ -588,6 +661,26 @@ function Row({
       </span>
 
       {busy ? <span className="shrink-0 text-[10px] text-ink-faint">…</span> : null}
+
+      {onClicks ? (
+        <button
+          type="button"
+          title={t("row.clicks")}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onClicks();
+          }}
+          className={cn(
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded",
+            custom
+              ? "text-accent"
+              : "text-ink-faint opacity-0 group-hover:opacity-100 hover:text-ink",
+          )}
+        >
+          <MousePointerClick size={12} />
+        </button>
+      ) : null}
 
       {item.registryKey ? (
         <button
@@ -864,6 +957,206 @@ function SettingsPanel({
           className="text-[11.5px] text-ink-muted underline decoration-line-strong underline-offset-2 hover:text-ink"
         >
           {t("settings.quit")}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md border border-accent bg-accent-soft px-2.5 py-1 text-[11.5px] font-medium text-accent"
+        >
+          {t("settings.done")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Every gesture on automatic, which is the same as having no rule. */
+const AUTO_RULE: ClickRule = { left: "auto", right: "auto", double: "auto" };
+
+/**
+ * The click dialog of one program.
+ *
+ * Picking a method stores it; testing one only sends it. The two are separate
+ * because finding the right one means sending several wrong ones first, and none of
+ * those should stay behind when the dialog is closed.
+ */
+function ClickPanel({
+  item,
+  gone,
+  rule,
+  t,
+  onChange,
+  onClose,
+}: {
+  item: TrayItem;
+  /** The program left the tray while the dialog was open. */
+  gone: boolean;
+  rule: ClickRule;
+  t: Translate;
+  onChange: (rule: ClickRule) => void;
+  onClose: () => void;
+}) {
+  const [gesture, setGesture] = useState<Gesture>("right");
+  const [info, setInfo] = useState<ClickInfo | null>(null);
+  const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
+  const hostKey = item.hostKey ?? "";
+
+  // A test hands the foreground to the program, which would otherwise count as
+  // clicking away and close the panel.
+  useEffect(() => {
+    void api.setConfiguring(true).catch(() => undefined);
+    return () => {
+      void api.setConfiguring(false).catch(() => undefined);
+    };
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    void api
+      .clickOffers(hostKey)
+      .then((answer) => current && setInfo(answer))
+      // Keep what is on screen: a program that just left the tray can still be
+      // given a rule, and `gone` already says why it cannot be tested.
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [hostKey]);
+
+  const test = async (method: ClickMethod, element: HTMLElement) => {
+    setResult(null);
+    try {
+      await api.testClick(hostKey, gesture, method, rowBox(element));
+      setResult({ text: t("clicks.sent", { method: t(`clicks.${method}`) }), failed: false });
+    } catch (error) {
+      setResult({ text: faultText(asFault(error), t), failed: true });
+    }
+  };
+
+  const changed = GESTURES.some((name) => rule[name] !== "auto");
+  const notice = gone
+    ? { text: t("clicks.gone"), failed: true }
+    : info && !info.reachable
+      ? { text: t("error.no_callback"), failed: true }
+      : result;
+
+  return (
+    <div className="absolute inset-0 z-10 flex flex-col bg-surface">
+      <div className="flex shrink-0 items-center gap-2 border-b border-line px-2.5 py-2">
+        {item.icon ? (
+          <img src={item.icon} alt="" width={16} height={16} draggable={false} className="shrink-0" />
+        ) : null}
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[12.5px] font-medium text-ink">
+            {item.title || t("row.unnamed")}
+          </span>
+          <span className="block truncate text-[10.5px] text-ink-faint">
+            {t("clicks.title")}
+            {info
+              ? ` · ${
+                  info.version === null
+                    ? t("clicks.unregistered")
+                    : t("clicks.registered", { version: info.version })
+                }`
+              : ""}
+          </span>
+        </span>
+        <button
+          type="button"
+          title={t("settings.close")}
+          onClick={onClose}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-faint hover:bg-elevated hover:text-ink"
+        >
+          <X size={13} />
+        </button>
+      </div>
+
+      <div className="shrink-0 px-2.5 pt-2.5">
+        <Choice
+          options={GESTURES.map((name) => ({
+            value: name,
+            // The dot marks a gesture that is not automatic, so a rule on another
+            // tab does not go unnoticed.
+            label: `${t(`clicks.${name}`)}${rule[name] === "auto" ? "" : " •"}`,
+          }))}
+          value={gesture}
+          onChange={(value) => {
+            setGesture(value);
+            setResult(null);
+          }}
+        />
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
+        <p className="mb-1.5 text-[10.5px] leading-snug text-ink-faint">{t("clicks.hint")}</p>
+        <div role="radiogroup" aria-label={t(`clicks.${gesture}`)} className="space-y-1">
+          {info?.offers[gesture].map((offer) => {
+            const selected = rule[gesture] === offer.method;
+            return (
+              <div
+                key={offer.method}
+                className={cn(
+                  "flex items-center gap-2 rounded-md border pr-1.5",
+                  selected ? "border-accent bg-accent-soft" : "border-line bg-elevated",
+                )}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => onChange({ ...rule, [gesture]: offer.method })}
+                  className="min-w-0 flex-1 px-2 py-1.5 text-left leading-tight"
+                >
+                  <span
+                    className={cn(
+                      "block text-[11.5px] font-medium",
+                      selected ? "text-accent" : "text-ink",
+                    )}
+                  >
+                    {t(`clicks.${offer.method}`)}
+                  </span>
+                  <span className="mt-0.5 block break-words font-mono text-[9.5px] text-ink-muted">
+                    {offer.messages
+                      .map((message) =>
+                        message.packed ? `${message.name} (${t("clicks.packed")})` : message.name,
+                      )
+                      .join(", ")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={gone || !info.reachable}
+                  onClick={(event) => void test(offer.method, event.currentTarget)}
+                  className="shrink-0 rounded border border-line-strong bg-surface px-2 py-1 text-[11px] text-ink hover:border-accent disabled:opacity-50"
+                >
+                  {t("clicks.test")}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {notice ? (
+        <p
+          role="status"
+          className={cn(
+            "shrink-0 border-t border-line px-2.5 py-1.5 text-[11px] leading-snug",
+            notice.failed ? "text-warn" : "text-ink-muted",
+          )}
+        >
+          {notice.text}
+        </p>
+      ) : null}
+
+      <div className="flex shrink-0 items-center justify-between border-t border-line px-2.5 py-2">
+        <button
+          type="button"
+          disabled={!changed}
+          onClick={() => onChange(AUTO_RULE)}
+          className="text-[11.5px] text-ink-muted underline decoration-line-strong underline-offset-2 hover:text-ink disabled:opacity-50"
+        >
+          {t("clicks.reset")}
         </button>
         <button
           type="button"

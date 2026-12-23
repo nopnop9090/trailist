@@ -27,6 +27,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
 
+use crate::clicks::Step;
 use crate::win::island;
 
 const PIPE_NAME: &str = "\\\\.\\pipe\\TrayList.Host";
@@ -151,6 +152,49 @@ impl HostIcon {
                 windows::Win32::Foundation::LPARAM(0x0203),
             )
         };
+    }
+
+    /// Posts `steps` from here, for a host that predates `post`.
+    ///
+    /// The point is the pointer's, which is on the row that was just clicked.
+    pub fn post_steps(&self, steps: &[Step]) -> bool {
+        if self.callback == 0 || !self.window_alive() {
+            return false;
+        }
+        let mut point = POINT { x: 0, y: 0 };
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point);
+        }
+        let x = point.x as i16 as u16 as u32;
+        let y = point.y as i16 as u16 as u32;
+        steps.iter().all(|step| {
+            let (wparam, lparam) = if step.packed {
+                (
+                    ((y << 16) | x) as usize,
+                    ((self.id & 0xFFFF) << 16) | (step.event & 0xFFFF),
+                )
+            } else {
+                (self.id as usize, step.event)
+            };
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SendNotifyMessageW(
+                    hwnd_from(self.hwnd),
+                    self.callback,
+                    windows::Win32::Foundation::WPARAM(wparam),
+                    windows::Win32::Foundation::LPARAM(lparam as isize),
+                )
+            }
+            .is_ok()
+        })
+    }
+
+    /// The version clicks are shaped for: zero until the icon has set one.
+    pub fn callback_version(&self) -> u32 {
+        if self.version_known {
+            self.version
+        } else {
+            0
+        }
     }
 
     /// Classic hover. Version 0 windows are told with `WM_MOUSEMOVE`.
@@ -295,6 +339,9 @@ fn file_translation(block: &[u8]) -> Option<(u16, u16)> {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Reply {
+    /// False when a `post` did not reach the window.
+    #[serde(default)]
+    ok: bool,
     bound: bool,
     broken: bool,
     revision: u64,
@@ -311,6 +358,9 @@ struct Reply {
     /// event. Absent on older hosts; the app then posts them itself.
     #[serde(default)]
     supplements_v4_classic: bool,
+    /// Set by a host that understands `post`.
+    #[serde(default)]
+    posts_steps: bool,
     icons: Vec<HostIcon>,
 }
 
@@ -334,6 +384,8 @@ pub struct Session {
     pub posts_double: bool,
     /// The host already posts classic mouse messages for version-4 icons.
     pub supplements_v4_classic: bool,
+    /// The host posts a given list of messages.
+    posts_steps: bool,
     pub icons: Vec<HostIcon>,
 }
 
@@ -412,6 +464,20 @@ impl Session {
         self.roundtrip(&body.to_string()).is_some()
     }
 
+    /// Posts exactly `steps` to `icon`. Returns whether all of them were accepted.
+    pub fn post(&mut self, icon: &HostIcon, steps: &[Step], anchor: ScreenRect) -> bool {
+        if !self.posts_steps {
+            return icon.post_steps(steps);
+        }
+        let body = serde_json::json!({
+            "op": "post",
+            "key": icon.key,
+            "steps": steps,
+            "anchor": rect_json(anchor),
+        });
+        self.roundtrip(&body.to_string()).is_some_and(|reply| reply.ok)
+    }
+
     /// Ends a hover the panel is no longer showing.
     pub fn release(&mut self) {
         let _ = self.roundtrip(r#"{"op":"own","active":false}"#);
@@ -440,6 +506,7 @@ impl Session {
         self.unknown_is_classic = reply.unknown_is_classic;
         self.posts_double = reply.posts_double;
         self.supplements_v4_classic = reply.supplements_v4_classic;
+        self.posts_steps = reply.posts_steps;
         Some(reply)
     }
 }
@@ -639,6 +706,7 @@ fn connect(pid: u32) -> Option<Session> {
         unknown_is_classic: false,
         posts_double: false,
         supplements_v4_classic: false,
+        posts_steps: false,
         icons: Vec::new(),
     })
 }

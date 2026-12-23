@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::icon;
 use crate::log;
 use crate::parse::{self, NotifyOp};
+use crate::pipe::Step;
 use crate::state::{self, Anchor, IconRecord};
 
 const FLYOUT_CLASS: &str = "TopLevelWindowForOverflowXamlIsland";
@@ -420,19 +421,42 @@ pub fn broadcast_taskbar_created() {
     log::line("broadcast TaskbarCreated");
 }
 
+/// Posts the messages the panel asked for. False when the window is gone, its
+/// callback was never seen, or Windows refused one of them.
+pub fn post_steps(record: &IconRecord, steps: &[Step], anchor: Anchor) -> bool {
+    let hwnd = HWND(record.hwnd as *mut _);
+    if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
+        return false;
+    }
+    let point = anchor_point(anchor);
+    hold_gesture(&record.key, anchor);
+    grant_foreground(hwnd);
+    steps.iter().all(|step| {
+        if step.packed {
+            post_v4(hwnd, record, step.event, point)
+        } else {
+            post_classic(hwnd, record, step.event, point)
+        }
+    })
+}
+
+/// The click landed in TrayList, so the target is not the foreground process.
+/// Explorer normally grants that right before it posts the icon's callback.
+fn grant_foreground(hwnd: HWND) {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid != 0 {
+        let _ = unsafe { AllowSetForegroundWindow(pid) };
+    }
+}
+
 /// Posts the notification the shell would have posted for a pointer event.
 pub fn notify(record: &IconRecord, event: u32, point: POINT) {
     let hwnd = HWND(record.hwnd as *mut _);
     if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
         return;
     }
-    // The click landed in TrayList, so the target is not the foreground process.
-    // Explorer normally grants that right before it posts the icon's callback.
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    if pid != 0 {
-        let _ = unsafe { AllowSetForegroundWindow(pid) };
-    }
+    grant_foreground(hwnd);
     let version = callback_version(record);
     if version >= parse::VERSION_4 {
         post_v4(hwnd, record, event, point);
@@ -441,9 +465,11 @@ pub fn notify(record: &IconRecord, event: u32, point: POINT) {
     }
 }
 
-fn post_v4(hwnd: HWND, record: &IconRecord, event: u32, point: POINT) {
+/// Whether Windows took the message. It refuses one for a window that runs with
+/// higher rights than Explorer.
+fn post_v4(hwnd: HWND, record: &IconRecord, event: u32, point: POINT) -> bool {
     if record.callback == 0 {
-        return;
+        return false;
     }
     let x = point.x as i16 as u16 as u32;
     let y = point.y as i16 as u16 as u32;
@@ -456,12 +482,13 @@ fn post_v4(hwnd: HWND, record: &IconRecord, event: u32, point: POINT) {
             WPARAM(wparam),
             LPARAM(lparam as isize),
         )
-    };
+    }
+    .is_ok()
 }
 
-fn post_classic(hwnd: HWND, record: &IconRecord, event: u32, _point: POINT) {
+fn post_classic(hwnd: HWND, record: &IconRecord, event: u32, _point: POINT) -> bool {
     if record.callback == 0 {
-        return;
+        return false;
     }
     unsafe {
         PostMessageW(
@@ -470,7 +497,8 @@ fn post_classic(hwnd: HWND, record: &IconRecord, event: u32, _point: POINT) {
             WPARAM(record.id as usize),
             LPARAM(event as isize),
         )
-    };
+    }
+    .is_ok()
 }
 
 pub fn anchor_point(anchor: Anchor) -> POINT {

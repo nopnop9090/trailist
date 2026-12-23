@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::clicks::{self, Gesture};
 use crate::overlay;
 use crate::state::{AppState, Request, Shared};
 use crate::types::{Fault, Prefs, SortMode, TrayItem, TrayList};
@@ -191,7 +192,8 @@ fn run(app: AppHandle, shared: Arc<Shared>, receiver: Receiver<Request>) {
             );
         }
 
-        if shared.menu_hold() {
+        // A click into the program being tested is not a click away.
+        if shared.menu_hold() && !shared.configuring() {
             if !mouse_buttons_down() {
                 away_armed = true;
             } else if away_armed && panel_hwnd(&app).is_some_and(pointer_is_away) {
@@ -306,6 +308,21 @@ fn handle_request(
             }
         }
 
+        Request::TestClick {
+            host_key,
+            gesture,
+            method,
+            anchor,
+            answer,
+        } => {
+            let result = test_click(host.as_mut(), &host_key, gesture, method, anchor);
+            if result.is_ok() {
+                *gesture_until = Instant::now() + Duration::from_secs(3);
+            }
+            // Nobody is left to tell when the command stopped waiting.
+            let _ = answer.send(result);
+        }
+
         Request::Click {
             index,
             right,
@@ -315,7 +332,9 @@ fn handle_request(
         } => {
             if let Some(session) = host.as_mut() {
                 if session.bound {
-                    if let Some(key) = shared.item_at(index).and_then(|item| item.host_key) {
+                    let item = shared.item_at(index);
+                    let rule_key = item.as_ref().and_then(|item| item.rule_key.clone());
+                    if let Some(key) = item.and_then(|item| item.host_key) {
                         let icon = session.icons.iter().find(|icon| icon.key == key).cloned();
                         // No callback was ever observed for this registration, so
                         // posting a click cannot reach it. Open the app instead.
@@ -352,7 +371,25 @@ fn handle_request(
                             shared.set_visible(false);
                             std::thread::sleep(PANEL_GOES_AWAY);
                         }
-                        if double_click {
+                        let gesture = match (right, double_click) {
+                            (_, true) => Gesture::Double,
+                            (true, _) => Gesture::Right,
+                            _ => Gesture::Left,
+                        };
+                        let method = clicks::method_for(
+                            &app.state::<AppState>().prefs().clicks,
+                            rule_key.as_deref(),
+                            gesture,
+                        );
+                        let chosen = icon.as_ref().filter(|_| method != clicks::Method::Auto);
+                        if let Some(icon) = chosen {
+                            let steps = clicks::steps(method, gesture, icon.callback_version());
+                            if session.post(icon, &steps, anchor) {
+                                *gesture_until = Instant::now() + Duration::from_secs(3);
+                            } else {
+                                crate::trace!("watcher: {key} did not take {method:?} for {gesture:?}");
+                            }
+                        } else if double_click {
                             // A host that does not know "double" turns it into
                             // another single click. Post the double-click from
                             // here instead. The first click already held the
@@ -638,6 +675,36 @@ fn tick(
     }
 }
 
+/// One click by the given method. The panel stays where it is: the dialog that
+/// asked is still open in it.
+fn test_click(
+    session: Option<&mut Session>,
+    key: &str,
+    gesture: Gesture,
+    method: clicks::Method,
+    anchor: host::ScreenRect,
+) -> Result<(), Fault> {
+    let session = session
+        .filter(|session| session.bound)
+        .ok_or_else(|| Fault::new("host_missing"))?;
+    let icon = session
+        .icons
+        .iter()
+        .find(|icon| icon.key == key && icon.window_alive())
+        .cloned()
+        .ok_or_else(|| Fault::new("item_gone"))?;
+    if icon.callback == 0 {
+        return Err(Fault::new("no_callback"));
+    }
+    host::grant_foreground(icon.hwnd);
+    let steps = clicks::steps(method, gesture, icon.callback_version());
+    if session.post(&icon, &steps, anchor) {
+        Ok(())
+    } else {
+        Err(Fault::new("click_refused"))
+    }
+}
+
 /// Writes the last read out to `logs/last-read.txt`, which is the only practical
 /// way to see what the shell actually reported on a machine that is not the one
 /// the code is being written on. Debug only.
@@ -748,6 +815,7 @@ fn collect(
                     .map(|entry| entry.promoted)
                     .unwrap_or(false),
                 host_key: None,
+                rule_key: None,
             }
         })
         .collect();
@@ -796,6 +864,16 @@ fn publish_host(
     let previous = shared.items().len();
     let count = items.len();
     shared.set_items(items.clone(), 0, anchor);
+    shared.set_host_icons(
+        session
+            .icons
+            .iter()
+            .map(|icon| host::HostIcon {
+                icon: String::new(),
+                ..icon.clone()
+            })
+            .collect(),
+    );
     publish(app, items, None, true, opening);
     if opening {
         overlay::show(app, anchor, count, &prefs);
@@ -913,6 +991,7 @@ fn items_from_host(icons: &[host::HostIcon], prefs: &Prefs) -> Vec<TrayItem> {
                 registry_key: matched.as_ref().map(|entry| entry.key.clone()),
                 promoted,
                 host_key: Some(icon.key.clone()),
+                rule_key: clicks::rule_key(&exe, &icon.key),
             })
         })
         .collect();

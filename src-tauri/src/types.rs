@@ -33,6 +33,10 @@ pub struct TrayItem {
     /// A click names this instead of a pixel in the stock flyout.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_key: Option<String>,
+    /// What a click rule for this icon is stored under. Unlike `host_key` it stays
+    /// the same when the program restarts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_key: Option<String>,
 }
 
 impl TrayItem {
@@ -275,6 +279,8 @@ pub struct Prefs {
     /// Absent until the first start has asked. `false` leaves checking to the
     /// button in the settings.
     pub update_check: Option<bool>,
+    /// Programs that get their clicks in another form than the automatic one.
+    pub clicks: crate::clicks::Rules,
 }
 
 impl Prefs {
@@ -296,6 +302,7 @@ impl Default for Prefs {
             pinned_first: false,
             lang: "system".to_string(),
             update_check: None,
+            clicks: Default::default(),
         }
     }
 }

@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use crate::clicks::{Gesture, Method};
 use crate::settings::Store;
-use crate::types::TrayItem;
+use crate::types::{Fault, TrayItem};
+use crate::win::host::HostIcon;
 use crate::win::island;
 
 /// The live list plus the few flags the watcher needs to tell its own actions
@@ -15,6 +17,9 @@ use crate::win::island;
 #[derive(Default)]
 pub struct Shared {
     items: Mutex<Vec<TrayItem>>,
+    /// The registrations behind the list, for the click dialog. Without their
+    /// bitmaps, which the rows already carry.
+    host_icons: Mutex<Vec<HostIcon>>,
     island: Mutex<Option<isize>>,
     /// Where the flyout sat when the panel was opened.
     ///
@@ -30,6 +35,9 @@ pub struct Shared {
     /// A right-click left the list up so another row can be opened. Blur from
     /// the app's own menu must not count as "clicked away".
     menu_hold: AtomicBool,
+    /// The click dialog is open. A test hands the foreground to the program, and
+    /// the panel has to outlast that to offer the next one.
+    configuring: AtomicBool,
     requests: Mutex<Option<Sender<Request>>>,
 }
 
@@ -38,6 +46,14 @@ impl Shared {
         *self.items.lock() = items;
         *self.island.lock() = Some(island_window);
         *self.flyout.lock() = Some(flyout);
+    }
+
+    pub fn set_host_icons(&self, icons: Vec<HostIcon>) {
+        *self.host_icons.lock() = icons;
+    }
+
+    pub fn host_icon(&self, key: &str) -> Option<HostIcon> {
+        self.host_icons.lock().iter().find(|icon| icon.key == key).cloned()
     }
 
     pub fn items(&self) -> Vec<TrayItem> {
@@ -61,6 +77,7 @@ impl Shared {
         self.visible.store(value, Ordering::SeqCst);
         if !value {
             self.menu_hold.store(false, Ordering::SeqCst);
+            self.configuring.store(false, Ordering::SeqCst);
         }
     }
 
@@ -70,6 +87,14 @@ impl Shared {
 
     pub fn menu_hold(&self) -> bool {
         self.menu_hold.load(Ordering::SeqCst)
+    }
+
+    pub fn set_configuring(&self, value: bool) {
+        self.configuring.store(value, Ordering::SeqCst);
+    }
+
+    pub fn configuring(&self) -> bool {
+        self.configuring.load(Ordering::SeqCst)
     }
 
     pub fn visible(&self) -> bool {
@@ -102,7 +127,7 @@ impl Shared {
 /// Work that has to happen on the watcher thread, because that is where UI
 /// Automation lives and where a click that blocks for a third of a second is
 /// allowed to block.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Request {
     /// Show or hide the list. With the host attached this does not touch the chevron.
     Toggle,
@@ -116,6 +141,15 @@ pub enum Request {
         /// list stays up until the double-click time passes.
         keep: bool,
         anchor: crate::win::host::ScreenRect,
+    },
+    /// Sends one click by a given method and leaves the panel open. Names the
+    /// registration, because the list can be renumbered while the dialog is up.
+    TestClick {
+        host_key: String,
+        gesture: Gesture,
+        method: Method,
+        anchor: crate::win::host::ScreenRect,
+        answer: Sender<Result<(), Fault>>,
     },
     /// Hover entered or left the row. The panel stays open.
     Hover {
