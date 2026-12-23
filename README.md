@@ -31,7 +31,7 @@ clicks to the icon that registered them. No elevation.
 |---|---|
 | **What** | The Windows 11 tray overflow, as a named and filterable list instead of a grid of 16x16 glyphs. |
 | **Who** | Written for one very full tray, with an AI assistant doing the typing — which is what the badge at the bottom is about. |
-| **When** | Version `0.5.5`. The build stamp is baked in at compile time and shown in the panel's footer, in the settings dialog, and to `trailist-probe theme`. |
+| **When** | Version `0.6.0`. The build stamp is baked in at compile time and shown in the panel's footer, in the settings dialog, and to `trailist-probe theme`. |
 | **How** | A small DLL inside Explorer records each `Shell_NotifyIcon` registration and forwards hover and clicks to that window. A React panel draws the list. If the DLL cannot attach, the previous UI Automation path remains and the panel says so. Settings live in `config/settings.json` next to the exe. |
 
 The settings dialog, including where the badge and the version live:
@@ -59,6 +59,10 @@ just are not shown anywhere at once. That is the whole problem this solves.
   A version-0 icon gets the button-down as well as the button-up, which is what
   Discord and ZCode open their menu from. An icon that set version 4 but still
   only handles the classic mouse messages (MuMu Player) gets both forms
+- For a program that still reacts wrongly, the pointer button in its row opens a
+  dialog with the ways a left, right or double-click can be sent. **Test** sends
+  one without storing it and the dialog stays open; picking one stores it for that
+  program. Every other icon keeps the automatic choice
 - The Windows Security row opens Windows Security. That icon never resends its
   callback, so there is no message to forward
 - A double-click is forwarded as a double-click. The single click waits out the
@@ -186,6 +190,7 @@ Quit is in that dialog.
 | `hotkey` | `Alt+Shift+T` | Global hotkey. Set `null` to disable. |
 | `pinnedFirst` | false | Sort icons that are visible in the tray first. |
 | `lang` | `system` | `de`, `en`, or `system` for the language Windows' own interface is in. Anything else counts as `system`. |
+| `clicks` | `{}` | Programs whose clicks are not sent the automatic way, written by the click dialog. Each entry has `left`, `right` and `double`, set to `auto`, `classic`, `classicDown`, `classicUp`, `version3`, `version4`, `version4Full` or `both`. The name is the program's path in lower case, with version numbers in folder names as `*` so that an update keeps the entry, and the icon's GUID after a `\|` when it has one. |
 
 Starting with Windows is not in this file: it is a real
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry, which is where
@@ -222,6 +227,11 @@ Some apps set version 4 and still only handle the classic mouse messages
 (MuMu Player); those get both forms, and a well-behaved version-4 window
 ignores the classic ones.
 
+A click rule replaces that choice for one program. The panel then hands the DLL
+the exact list of messages (`post`), so a new method does not need a new DLL. A
+DLL from an older version that is still loaded does not know `post`; the panel
+sends the messages itself until Explorer has restarted.
+
 The name is the live tooltip. When that string is empty, the row uses
 `InitialTooltip` from `HKCU\Control Panel\NotifyIconSettings`, and when that is
 empty too, the executable's file description. A registration whose window has
@@ -250,6 +260,8 @@ The previous path is still in the tree. UI Automation reads
   flash, and hover is not delivered.
 - **A row whose live glyph has not arrived yet** still uses the PNG snapshot under
   `HKCU\Control Panel\NotifyIconSettings`.
+- **A test only shows that Windows took the messages.** Whether the right menu
+  opened is for you to judge. Hover has no setting.
 - **The tooltip is the name.** Applications decide what goes in it, so a few rows
   read as a status rather than a name. An empty tooltip falls back to
   `InitialTooltip`, then to the executable's description. Where an application
@@ -279,6 +291,7 @@ src/lib/i18n.ts          the panel's German and English strings
 src-tauri/src/
   watcher.rs             the state machine: host list, or the flyout fallback
   overlay.rs             panel geometry and placement
+  clicks.rs              which messages a click turns into, and the rules
   commands.rs            IPC surface
   settings.rs            config/settings.json
   types.rs               what crosses the bridge, and how a tooltip becomes a row
@@ -317,7 +330,9 @@ The app crate tests the piece with real guesswork in it: turning the tooltips
 this machine's tray actually produces into a name and a state. Every case in it
 came off a real tray, including the awkward ones — the name repeated on one
 line, the name repeated across two, a name that merely shares a word, and a
-tooltip that is nothing but the name twice. Further tests cover the language
+tooltip that is nothing but the name twice. The click methods are tested
+as message sequences, with the automatic one held to what the host posts by itself.
+Further tests cover the language
 setting (the setting wins over the system's language) and that a flat white glyph
 is recoloured for a light shell.
 The frontend's own strings are checked by the compiler rather than by a test —
