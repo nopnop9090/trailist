@@ -193,6 +193,7 @@ pub fn show(app: &AppHandle, flyout: island::Rect, count: usize, prefs: &Prefs) 
         position.y
     );
 
+    stay_on_top(app, true);
     let _ = window.show();
     let _ = window.set_focus();
     note_shown();
@@ -231,6 +232,17 @@ pub fn show(app: &AppHandle, flyout: island::Rect, count: usize, prefs: &Prefs) 
             island::pin(island::hwnd(raw), x, y, width, height);
         }
     });
+}
+
+/// Whether the panel covers whatever opens next.
+///
+/// It does, until a right-click leaves it up beside the program's own menu. A
+/// native menu is topmost itself, but Logitech G HUB draws its menu as an ordinary
+/// window, and that would open underneath. The next `show` takes the place back.
+pub fn stay_on_top(app: &AppHandle, value: bool) {
+    if let Some(handle) = window(app).and_then(|window| window.hwnd().ok()) {
+        island::set_topmost(island::hwnd(handle.0 as isize), value);
+    }
 }
 
 pub fn hide(app: &AppHandle) {

@@ -303,6 +303,32 @@ pub fn pin(handle: HWND, x: i32, y: i32, width: i32, height: i32) {
     }
 }
 
+/// Puts the window above everything, or back among the ordinary windows.
+///
+/// Leaving the topmost band still lands it in front of every ordinary window, so
+/// only what opens or is raised afterwards can cover it.
+pub fn set_topmost(handle: HWND, topmost: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+    };
+
+    if handle.is_invalid() {
+        return;
+    }
+    let after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe {
+        let _ = SetWindowPos(
+            handle,
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 fn cursor_pos() -> Option<(i32, i32)> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;

@@ -315,6 +315,10 @@ fn handle_request(
             anchor,
             answer,
         } => {
+            // A menu has to open in front of the panel here as well. A left or
+            // double-click usually opens the program's main window, and that must
+            // not bury the dialog.
+            overlay::stay_on_top(app, gesture != Gesture::Right);
             let result = test_click(host.as_mut(), &host_key, gesture, method, anchor);
             if result.is_ok() {
                 *gesture_until = Instant::now() + Duration::from_secs(3);
@@ -366,6 +370,7 @@ fn handle_request(
                         // stays up until the user clicks away.
                         if right {
                             shared.set_menu_hold(true);
+                            overlay::stay_on_top(app, false);
                         } else if !keep {
                             overlay::hide(app);
                             shared.set_visible(false);
